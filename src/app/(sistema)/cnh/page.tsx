@@ -28,6 +28,18 @@ interface CNH {
   created_at: string
 }
 
+interface ExameTox {
+  id: string
+  matricula_colaborador: string
+  exigencia: string
+  data_realizacao: string | null
+  data_vencimento: string | null
+  is_atual: boolean
+  url_arquivo: string | null
+  observacao: string | null
+  created_at: string
+}
+
 interface ColabCNH {
   matricula: string
   nome: string
@@ -38,15 +50,17 @@ interface ColabCNH {
   funcao: string | null
   processo: string | null
   cnh: CNH | null
+  tox: ExameTox | null
 }
 
 interface Base { id: number; nome: string }
 
 type StatusCNH = 'no_prazo' | 'proximo' | 'vencido' | 'sem_cnh' | 'na'
 type CardFiltro = StatusCNH | null
-type OrdemColuna = 'matricula' | 'nome' | 'base' | 'situacao' | 'gerencia' | 'supervisor' | 'funcao' | 'categoria' | 'exigencia' | 'vencimento' | 'dias'
+type OrdemColuna = 'matricula' | 'nome' | 'base' | 'situacao' | 'gerencia' | 'supervisor' | 'funcao' | 'numero_cnh' | 'categoria' | 'exigencia' | 'vencimento' | 'dias' | 'exame_tox'
 type OrdemDirecao = 'asc' | 'desc'
-type AbaModal = 'info' | 'documento'
+type AbaModal = 'info' | 'documento' | 'tox'
+type FormTox = { data_realizacao: string; data_vencimento: string; exigencia: string; observacao: string }
 
 // ─── HELPERS ──────────────────────────────────────────────────────────────────
 function formatarData(d: string | null | undefined): string {
@@ -80,6 +94,28 @@ function statusLabel(s: StatusCNH): string {
   if (s === 'vencido')  return 'Vencido'
   if (s === 'na')       return 'N/A'
   return 'Sem CNH'
+}
+function getStatusTox(tox: ExameTox | null): StatusCNH {
+  if (!tox) return 'sem_cnh'
+  if (!tox.data_realizacao && !tox.data_vencimento) return tox.exigencia === 'SIM' ? 'sem_cnh' : 'na'
+  const dias = calcularDias(tox.data_vencimento)
+  if (dias === null) return 'no_prazo'
+  if (dias < 0) return 'vencido'
+  if (dias <= 30) return 'proximo'
+  return 'no_prazo'
+}
+function statusLabelTox(s: StatusCNH): string {
+  return s === 'sem_cnh' ? 'Sem Exame' : statusLabel(s)
+}
+// Validade do exame toxicológico: 2 anos e 6 meses (dia ajustado ao fim do mês quando não existir)
+function calcularVencimentoTox(dataRealizacao: string): string {
+  const [y, m, d] = dataRealizacao.split('-').map(Number)
+  if (!y || y < 1900 || !m || !d) return ''
+  const totalMeses = m - 1 + 30
+  const ano = y + Math.floor(totalMeses / 12)
+  const mes = totalMeses % 12
+  const ultimoDia = new Date(Date.UTC(ano, mes + 1, 0)).getUTCDate()
+  return `${ano}-${String(mes + 1).padStart(2, '0')}-${String(Math.min(d, ultimoDia)).padStart(2, '0')}`
 }
 function primeiroNome(s: string | null) { return s ? s.trim().split(' ')[0] : '—' }
 
@@ -123,6 +159,8 @@ function gerarExport(colabs: ColabCNH[]) {
     'Vencimento': formatarData(c.cnh?.data_vencimento),
     'Status': statusLabel(getStatusCNH(c.cnh)),
     'Dias Restantes': calcularDias(c.cnh?.data_vencimento ?? null) ?? '',
+    'Data Exame Tóx': formatarData(c.tox?.data_realizacao),
+    'Vencimento Exame Tóx': formatarData(c.tox?.data_vencimento),
   }))
 }
 function exportCSV(dados: Record<string, string | number>[]) {
@@ -238,12 +276,210 @@ function Icone({ tipo, cor, size = 16 }: { tipo: string; cor: string; size?: num
   )
 }
 
-// ─── MODAL CNH ────────────────────────────────────────────────────────────────
-function ModalCNH({ colab, cnh, onClose, onUpdate, nivel }: {
-  colab: ColabCNH; cnh: CNH | null
+// ─── CAMPOS EXAME TOXICOLÓGICO ────────────────────────────────────────────────
+function CamposExameTox({ form, setForm, inp }: {
+  form: FormTox; setForm: React.Dispatch<React.SetStateAction<FormTox>>; inp: React.CSSProperties
+}) {
+  return (
+    <>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+        <div><label style={{ fontSize: 12, color: '#666', display: 'block', marginBottom: 4 }}>Data de Realização</label>
+          <input type="date" value={form.data_realizacao} onChange={e => {
+            const v = e.target.value
+            const venc = v ? calcularVencimentoTox(v) : ''
+            setForm(f => ({
+              ...f,
+              data_realizacao: v,
+              data_vencimento: venc || f.data_vencimento,
+              // Ao preencher a data (vazio → preenchido), N/A vira SIM; nunca reverte ao limpar
+              exigencia: !f.data_realizacao && v && f.exigencia === 'N/A' ? 'SIM' : f.exigencia,
+            }))
+          }} style={inp} />
+        </div>
+        <div><label style={{ fontSize: 12, color: '#666', display: 'block', marginBottom: 4 }}>Vencimento</label>
+          <input type="date" value={form.data_vencimento} onChange={e => setForm(f => ({ ...f, data_vencimento: e.target.value }))} style={inp} />
+        </div>
+      </div>
+      <div><label style={{ fontSize: 12, color: '#666', display: 'block', marginBottom: 4 }}>Exigência</label>
+        <select value={form.exigencia} onChange={e => setForm(f => ({ ...f, exigencia: e.target.value }))} style={inp}>
+          <option value="SIM">SIM</option>
+          <option value="N/A">N/A</option>
+        </select>
+      </div>
+      <div><label style={{ fontSize: 12, color: '#666', display: 'block', marginBottom: 4 }}>Observação <span style={{ color: '#aaa' }}>(opcional)</span></label>
+        <textarea value={form.observacao} onChange={e => setForm(f => ({ ...f, observacao: e.target.value }))} rows={2} placeholder="Opcional" style={{ ...inp, height: 'auto', padding: '8px 12px', resize: 'none' }} />
+      </div>
+    </>
+  )
+}
+
+// ─── ABA EXAME TOXICOLÓGICO (registro independente de cnhs) ───────────────────
+function AbaExameTox({ colab, tox, onClose, onUpdate, nivel }: {
+  colab: ColabCNH; tox: ExameTox | null
   onClose: () => void; onUpdate: () => void; nivel: string
 }) {
-  const [aba, setAba] = useState<AbaModal>('info')
+  const [form, setForm] = useState<FormTox>({
+    data_realizacao: tox?.data_realizacao || '',
+    data_vencimento: tox?.data_vencimento || '',
+    exigencia: tox?.exigencia || 'N/A',
+    observacao: tox?.observacao || '',
+  })
+  const [arquivo, setArquivo] = useState<File | null>(null)
+  const [salvando, setSalvando] = useState(false); const [erro, setErro] = useState('')
+  const [excluindo, setExcluindo] = useState(false); const [confirmaExc, setConfirmaExc] = useState(false)
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  async function salvar() {
+    setSalvando(true); setErro('')
+    try {
+      let urlArquivo: string | null = tox?.url_arquivo || null
+
+      // Upload R2
+      if (arquivo) {
+        const ext = arquivo.name.split('.').pop()
+        const path = `exames_toxicologicos/${colab.matricula}/${Date.now()}.${ext}`
+
+        await uploadParaR2(arquivo, path)
+        urlArquivo = path
+      }
+
+      const payload = {
+        matricula_colaborador: colab.matricula,
+        exigencia: form.exigencia,
+        data_realizacao: form.data_realizacao || null,
+        data_vencimento: form.data_vencimento || null,
+        observacao: form.observacao || null,
+        url_arquivo: urlArquivo,
+        is_atual: true,
+      }
+      if (tox) {
+        const { error } = await supabase.from('exames_toxicologicos').update(payload).eq('id', tox.id)
+        if (error) throw error
+      } else {
+        const { error } = await supabase.from('exames_toxicologicos').insert(payload)
+        if (error) throw error
+      }
+      onUpdate(); onClose()
+    } catch (e: any) { setErro(e.message || 'Erro ao salvar') }
+    setSalvando(false)
+  }
+
+  async function excluir() {
+    if (!tox) return
+    setExcluindo(true)
+    const { error } = await supabase.from('exames_toxicologicos').delete().eq('id', tox.id)
+    if (error) { setErro(error.message); setExcluindo(false); return }
+    onUpdate(); onClose()
+  }
+
+  const inp: React.CSSProperties = { width: '100%', height: 38, border: '1px solid #e0e0e0', borderRadius: 8, padding: '0 12px', fontSize: 13, boxSizing: 'border-box', outline: 'none', backgroundColor: 'white' }
+  const status = getStatusTox(tox)
+  const cores = statusCores(status)
+  const dias = calcularDias(tox?.data_vencimento ?? null)
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+      {tox && dias !== null && (
+        <div style={{ padding: '10px 14px', borderRadius: 10, backgroundColor: cores.bg, border: `1px solid ${cores.text}30` }}>
+          <span style={{ fontSize: 13, fontWeight: 600, color: cores.text }}>{statusLabelTox(status)}</span>
+          <span style={{ fontSize: 12, color: cores.text, marginLeft: 8 }}>({dias > 0 ? `${dias} dias restantes` : `${Math.abs(dias)} dias vencido`})</span>
+        </div>
+      )}
+
+      <CamposExameTox form={form} setForm={setForm} inp={inp} />
+
+      {/* Laudo */}
+      <div>
+        <label style={{ fontSize: 12, color: '#666', display: 'block', marginBottom: 4 }}>Laudo</label>
+        {tox?.url_arquivo
+          ? <a href="#" onClick={(e) => visualizarDocumento(e, tox.url_arquivo!)} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 12, marginBottom: 10, backgroundColor: '#eff6ff', borderRadius: 10, border: '1px solid #bfdbfe', color: '#2563eb', textDecoration: 'none', fontSize: 13, fontWeight: 500 }}>
+              <Icone tipo="olho" cor="#2563eb" size={18} />Visualizar laudo
+            </a>
+          : <div style={{ marginBottom: 10, padding: 12, backgroundColor: '#fffbeb', borderRadius: 10, border: '1px solid #fde68a' }}><p style={{ fontSize: 13, color: '#92400e', margin: 0 }}>⚠️ Nenhum laudo anexado ainda.</p></div>}
+        {nivel !== 'visualizador' && (
+          <div onClick={() => fileRef.current?.click()} style={{ border: '2px dashed #e0e0e0', borderRadius: 10, padding: '16px 20px', textAlign: 'center', cursor: 'pointer', backgroundColor: '#fafafa' }}>
+            <Icone tipo="upload" cor="#aaa" size={22} />
+            <p style={{ fontSize: 12, color: '#888', margin: '6px 0 4px' }}>{arquivo ? arquivo.name : (tox?.url_arquivo ? 'Clique para substituir o laudo' : 'Clique para anexar o laudo')}</p>
+            <p style={{ fontSize: 11, color: '#bbb', margin: 0 }}>PDF, JPG ou PNG · Máx. 10MB</p>
+            <input ref={fileRef} type="file" accept=".pdf,.jpg,.jpeg,.png" style={{ display: 'none' }} onChange={e => setArquivo(e.target.files?.[0] || null)} />
+          </div>
+        )}
+      </div>
+
+      {erro && <div style={{ backgroundColor: '#fef2f2', border: '1px solid #fca5a5', borderRadius: 8, padding: '8px 12px' }}><p style={{ fontSize: 12, color: '#dc2626', margin: 0 }}>{erro}</p></div>}
+
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 4 }}>
+        {tox && nivel === 'admin' && (
+          confirmaExc
+            ? <div style={{ display: 'flex', gap: 8 }}>
+                <button onClick={() => setConfirmaExc(false)} style={{ height: 36, padding: '0 14px', fontSize: 12, border: '1px solid #e0e0e0', borderRadius: 8, background: 'white', color: '#555', cursor: 'pointer' }}>Cancelar</button>
+                <button onClick={excluir} disabled={excluindo} style={{ height: 36, padding: '0 14px', fontSize: 12, border: 'none', borderRadius: 8, backgroundColor: '#dc2626', color: 'white', cursor: 'pointer' }}>{excluindo ? 'Excluindo...' : 'Confirmar exclusão'}</button>
+              </div>
+            : <button onClick={() => setConfirmaExc(true)} style={{ height: 36, padding: '0 14px', fontSize: 12, border: '1px solid #fca5a5', borderRadius: 8, backgroundColor: '#fef2f2', color: '#dc2626', cursor: 'pointer' }}>🗑 Excluir</button>
+        )}
+        <div style={{ display: 'flex', gap: 10, marginLeft: 'auto' }}>
+          <button onClick={onClose} style={{ height: 38, padding: '0 18px', border: '1px solid #e0e0e0', borderRadius: 8, fontSize: 13, cursor: 'pointer', background: 'white', color: '#555' }}>{nivel === 'visualizador' ? 'Fechar' : 'Cancelar'}</button>
+          {nivel !== 'visualizador' && <button onClick={salvar} disabled={salvando} style={{ height: 38, padding: '0 22px', backgroundColor: COR, color: 'white', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 500, cursor: salvando ? 'not-allowed' : 'pointer', opacity: salvando ? 0.7 : 1 }}>{salvando ? 'Salvando...' : 'Salvar Exame Tóx'}</button>}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ─── SELETOR DE COLABORADOR (busca por nome/matrícula) ────────────────────────
+type ColabBusca = { matricula: string; nome: string }
+function SeletorColaborador({ selecionado, onChange }: { selecionado: ColabBusca | null; onChange: (c: ColabBusca | null) => void }) {
+  const [busca, setBusca] = useState('')
+  const [resultados, setResultados] = useState<ColabBusca[]>([])
+  const [carregando, setCarregando] = useState(false)
+
+  async function pesquisar() {
+    if (!busca.trim()) return
+    setCarregando(true)
+    const { data } = await supabase.from('colaboradores').select('matricula, nome')
+      .or(`nome.ilike.%${busca}%,matricula.ilike.%${busca}%`).order('nome').limit(10)
+    setResultados(data || []); setCarregando(false)
+  }
+
+  const inp: React.CSSProperties = { width: '100%', height: 38, border: '1px solid #e0e0e0', borderRadius: 8, padding: '0 12px', fontSize: 13, boxSizing: 'border-box', outline: 'none', backgroundColor: 'white' }
+
+  if (selecionado) return (
+    <div style={{ padding: '10px 14px', borderRadius: 10, backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div>
+        <p style={{ fontSize: 13, fontWeight: 600, color: '#15803d', margin: 0 }}>{selecionado.nome}</p>
+        <p style={{ fontSize: 12, color: '#16a34a', margin: '2px 0 0' }}>{selecionado.matricula}</p>
+      </div>
+      <button onClick={() => onChange(null)} style={{ background: 'none', border: 'none', color: '#16a34a', cursor: 'pointer', fontSize: 16 }}>✕</button>
+    </div>
+  )
+
+  return (
+    <>
+      <div>
+        <label style={{ fontSize: 12, color: '#666', display: 'block', marginBottom: 4 }}>Buscar colaborador *</label>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <input value={busca} onChange={e => setBusca(e.target.value)} onKeyDown={e => e.key === 'Enter' && pesquisar()} placeholder="Nome ou matrícula..." style={{ ...inp, flex: 1 }} />
+          <button onClick={pesquisar} disabled={carregando} style={{ height: 38, padding: '0 16px', backgroundColor: COR, color: 'white', border: 'none', borderRadius: 8, fontSize: 13, cursor: 'pointer' }}>{carregando ? '...' : 'Buscar'}</button>
+        </div>
+      </div>
+      {resultados.map(r => (
+        <div key={r.matricula} onClick={() => onChange(r)} style={{ padding: '10px 14px', borderRadius: 10, border: '1px solid #e0e0e0', cursor: 'pointer', backgroundColor: '#fafafa' }}
+          onMouseEnter={e => e.currentTarget.style.backgroundColor = '#fdf2f5'}
+          onMouseLeave={e => e.currentTarget.style.backgroundColor = '#fafafa'}>
+          <p style={{ fontSize: 13, fontWeight: 600, color: '#333', margin: 0 }}>{r.nome}</p>
+          <p style={{ fontSize: 12, color: '#888', margin: '2px 0 0' }}>{r.matricula}</p>
+        </div>
+      ))}
+    </>
+  )
+}
+
+// ─── MODAL COLABORADOR (CNH / EXAME TOXICOLÓGICO) ─────────────────────────────
+function ModalColaborador({ colab, cnh, tox, abaInicial = 'info', onClose, onUpdate, nivel }: {
+  colab: ColabCNH; cnh: CNH | null; tox: ExameTox | null; abaInicial?: AbaModal
+  onClose: () => void; onUpdate: () => void; nivel: string
+}) {
+  const [aba, setAba] = useState<AbaModal>(abaInicial)
   const [form, setForm] = useState({
     numero_cnh: cnh?.numero_cnh || '',
     categoria: cnh?.categoria?.split(',').map(c => c.trim()) || [] as string[],
@@ -322,13 +558,13 @@ function ModalCNH({ colab, cnh, onClose, onUpdate, nivel }: {
         <div style={{ padding: '24px 28px 0', borderBottom: '1px solid #f0f0f0' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
             <div>
-              <h2 style={{ fontSize: 17, fontWeight: 600, color: '#1a1a1a', margin: 0 }}>CNH — {cnh ? 'Editar' : 'Novo registro'}</h2>
+              <h2 style={{ fontSize: 17, fontWeight: 600, color: '#1a1a1a', margin: 0 }}>CNH / Exame Toxicológico</h2>
               <p style={{ fontSize: 13, color: '#888', margin: '3px 0 0' }}>{colab.nome} · {colab.matricula}</p>
             </div>
             <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 20, cursor: 'pointer', color: '#aaa', padding: '0 4px' }}>✕</button>
           </div>
           <div style={{ display: 'flex' }}>
-            {([{ key: 'info', label: 'Informações' }, { key: 'documento', label: 'Documento' }] as { key: AbaModal; label: string }[]).map(a => (
+            {([{ key: 'info', label: 'CNH' }, { key: 'documento', label: 'Documento CNH' }, { key: 'tox', label: 'Exame Tóx' }] as { key: AbaModal; label: string }[]).map(a => (
               <button key={a.key} onClick={() => setAba(a.key)} style={{ padding: '8px 16px', fontSize: 13, fontWeight: aba === a.key ? 600 : 400, border: 'none', background: 'none', cursor: 'pointer', color: aba === a.key ? COR : '#888', borderBottom: aba === a.key ? `2px solid ${COR}` : '2px solid transparent', marginBottom: -1 }}>{a.label}</button>
             ))}
           </div>
@@ -431,6 +667,8 @@ function ModalCNH({ colab, cnh, onClose, onUpdate, nivel }: {
            )}
          </div>
           )}
+
+          {aba === 'tox' && <AbaExameTox colab={colab} tox={tox} onClose={onClose} onUpdate={onUpdate} nivel={nivel} />}
         </div>
       </div>
     </div>
@@ -439,22 +677,11 @@ function ModalCNH({ colab, cnh, onClose, onUpdate, nivel }: {
 
 // ─── MODAL NOVA CNH (buscar colaborador) ─────────────────────────────────────
 function ModalNovaCNH({ onClose, onSalvo }: { onClose: () => void; onSalvo: () => void }) {
-  const [busca, setBusca] = useState('')
-  const [resultados, setResultados] = useState<{ matricula: string; nome: string }[]>([])
-  const [colabSel, setColabSel] = useState<{ matricula: string; nome: string } | null>(null)
-  const [carregando, setCarregando] = useState(false)
+  const [colabSel, setColabSel] = useState<ColabBusca | null>(null)
   const [form, setForm] = useState({ numero_cnh: '', categoria: [] as string[], exigencia: 'SIM', data_emissao: '', data_vencimento: '', observacao: '' })
   const [arquivo, setArquivo] = useState<File | null>(null)
   const [salvando, setSalvando] = useState(false); const [erro, setErro] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
-
-  async function pesquisar() {
-    if (!busca.trim()) return
-    setCarregando(true)
-    const { data } = await supabase.from('colaboradores').select('matricula, nome')
-      .or(`nome.ilike.%${busca}%,matricula.ilike.%${busca}%`).order('nome').limit(10)
-    setResultados(data || []); setCarregando(false)
-  }
 
   function toggleCategoria(cat: string) {
     setForm(f => ({ ...f, categoria: f.categoria.includes(cat) ? f.categoria.filter(c => c !== cat) : [...f.categoria, cat] }))
@@ -504,34 +731,9 @@ function ModalNovaCNH({ onClose, onSalvo }: { onClose: () => void; onSalvo: () =
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {/* Busca colaborador */}
-          {!colabSel ? (
+          <SeletorColaborador selecionado={colabSel} onChange={setColabSel} />
+          {colabSel && (
             <>
-              <div>
-                <label style={{ fontSize: 12, color: '#666', display: 'block', marginBottom: 4 }}>Buscar colaborador *</label>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input value={busca} onChange={e => setBusca(e.target.value)} onKeyDown={e => e.key === 'Enter' && pesquisar()} placeholder="Nome ou matrícula..." style={{ ...inp, flex: 1 }} />
-                  <button onClick={pesquisar} disabled={carregando} style={{ height: 38, padding: '0 16px', backgroundColor: COR, color: 'white', border: 'none', borderRadius: 8, fontSize: 13, cursor: 'pointer' }}>{carregando ? '...' : 'Buscar'}</button>
-                </div>
-              </div>
-              {resultados.map(r => (
-                <div key={r.matricula} onClick={() => setColabSel(r)} style={{ padding: '10px 14px', borderRadius: 10, border: '1px solid #e0e0e0', cursor: 'pointer', backgroundColor: '#fafafa' }}
-                  onMouseEnter={e => e.currentTarget.style.backgroundColor = '#fdf2f5'}
-                  onMouseLeave={e => e.currentTarget.style.backgroundColor = '#fafafa'}>
-                  <p style={{ fontSize: 13, fontWeight: 600, color: '#333', margin: 0 }}>{r.nome}</p>
-                  <p style={{ fontSize: 12, color: '#888', margin: '2px 0 0' }}>{r.matricula}</p>
-                </div>
-              ))}
-            </>
-          ) : (
-            <>
-              <div style={{ padding: '10px 14px', borderRadius: 10, backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <p style={{ fontSize: 13, fontWeight: 600, color: '#15803d', margin: 0 }}>{colabSel.nome}</p>
-                  <p style={{ fontSize: 12, color: '#16a34a', margin: '2px 0 0' }}>{colabSel.matricula}</p>
-                </div>
-                <button onClick={() => setColabSel(null)} style={{ background: 'none', border: 'none', color: '#16a34a', cursor: 'pointer', fontSize: 16 }}>✕</button>
-              </div>
-
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <div><label style={{ fontSize: 12, color: '#666', display: 'block', marginBottom: 4 }}>Nº CNH</label>
                   <input value={form.numero_cnh} onChange={e => setForm(f => ({ ...f, numero_cnh: e.target.value }))} style={inp} placeholder="Ex: 12345678901" />
@@ -592,6 +794,83 @@ function ModalNovaCNH({ onClose, onSalvo }: { onClose: () => void; onSalvo: () =
   )
 }
 
+// ─── MODAL NOVO EXAME TÓX (buscar colaborador) ───────────────────────────────
+function ModalNovoExameTox({ onClose, onSalvo }: { onClose: () => void; onSalvo: () => void }) {
+  const [colabSel, setColabSel] = useState<ColabBusca | null>(null)
+  const [form, setForm] = useState<FormTox>({ data_realizacao: '', data_vencimento: '', exigencia: 'SIM', observacao: '' })
+  const [arquivo, setArquivo] = useState<File | null>(null)
+  const [salvando, setSalvando] = useState(false); const [erro, setErro] = useState('')
+  const fileRef = useRef<HTMLInputElement>(null)
+
+  async function salvar() {
+    if (!colabSel) { setErro('Selecione um colaborador.'); return }
+    setSalvando(true); setErro('')
+    try {
+      let urlArquivo: string | null = null
+
+      // Upload R2
+      if (arquivo) {
+        const ext = arquivo.name.split('.').pop()
+        const path = `exames_toxicologicos/${colabSel.matricula}/${Date.now()}.${ext}`
+
+        await uploadParaR2(arquivo, path)
+        urlArquivo = path
+      }
+
+      const { error } = await supabase.from('exames_toxicologicos').insert({
+        matricula_colaborador: colabSel.matricula,
+        exigencia: form.exigencia,
+        data_realizacao: form.data_realizacao || null,
+        data_vencimento: form.data_vencimento || null,
+        observacao: form.observacao || null,
+        url_arquivo: urlArquivo,
+        is_atual: true,
+      })
+      if (error) throw error
+      onSalvo()
+    } catch (e: any) { setErro(e.message || 'Erro ao salvar') }
+    setSalvando(false)
+  }
+
+  const inp: React.CSSProperties = { width: '100%', height: 38, border: '1px solid #e0e0e0', borderRadius: 8, padding: '0 12px', fontSize: 13, boxSizing: 'border-box', outline: 'none', backgroundColor: 'white' }
+
+  return (
+    <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 300 }}>
+      <div style={{ backgroundColor: 'white', borderRadius: 16, padding: 28, width: '100%', maxWidth: 520, maxHeight: '92vh', overflowY: 'auto', boxShadow: '0 20px 60px rgba(0,0,0,0.2)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 20 }}>
+          <h2 style={{ fontSize: 16, fontWeight: 600, color: '#1a1a1a', margin: 0 }}>Novo Exame Toxicológico</h2>
+          <button onClick={onClose} style={{ background: 'none', border: 'none', fontSize: 20, cursor: 'pointer', color: '#aaa' }}>✕</button>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <SeletorColaborador selecionado={colabSel} onChange={setColabSel} />
+          {colabSel && (
+            <>
+              <CamposExameTox form={form} setForm={setForm} inp={inp} />
+              <div><label style={{ fontSize: 12, color: '#666', display: 'block', marginBottom: 4 }}>Laudo <span style={{ color: '#aaa' }}>(opcional)</span></label>
+                <div onClick={() => fileRef.current?.click()} style={{ border: '2px dashed #e0e0e0', borderRadius: 10, padding: '16px 20px', textAlign: 'center', cursor: 'pointer', backgroundColor: '#fafafa' }}>
+                  <Icone tipo="upload" cor="#aaa" size={22} />
+                  <p style={{ fontSize: 12, color: '#888', margin: '6px 0 0' }}>{arquivo ? arquivo.name : 'Clique para anexar'}</p>
+                  <input ref={fileRef} type="file" accept=".pdf,.jpg,.jpeg,.png" style={{ display: 'none' }} onChange={e => setArquivo(e.target.files?.[0] || null)} />
+                </div>
+              </div>
+            </>
+          )}
+
+          {erro && <div style={{ backgroundColor: '#fef2f2', border: '1px solid #fca5a5', borderRadius: 8, padding: '8px 12px' }}><p style={{ fontSize: 12, color: '#dc2626', margin: 0 }}>{erro}</p></div>}
+
+          {colabSel && (
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+              <button onClick={onClose} style={{ height: 38, padding: '0 18px', border: '1px solid #e0e0e0', borderRadius: 8, fontSize: 13, cursor: 'pointer', background: 'white', color: '#555' }}>Cancelar</button>
+              <button onClick={salvar} disabled={salvando} style={{ height: 38, padding: '0 22px', backgroundColor: COR, color: 'white', border: 'none', borderRadius: 8, fontSize: 13, fontWeight: 500, cursor: salvando ? 'not-allowed' : 'pointer', opacity: salvando ? 0.7 : 1 }}>{salvando ? 'Salvando...' : 'Salvar Exame Tóx'}</button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ─── PÁGINA PRINCIPAL ─────────────────────────────────────────────────────────
 export default function CNHPage() {
   const router = useRouter(); const { usuario } = useAuth()
@@ -605,11 +884,14 @@ export default function CNHPage() {
   const [situacoesDisp, setSituacoesDisp] = useState<string[]>([])
   const [filtroCategoria, setFiltroCategoria] = useState('')
   const [filtroExigencia, setFiltroExigencia] = useState('SIM')
+  const [filtroExigenciaTox, setFiltroExigenciaTox] = useState('')
   const [cardAtivo, setCardAtivo] = useState<CardFiltro>(null)
   const [ordCol, setOrdCol] = useState<OrdemColuna>('nome')
   const [ordDir, setOrdDir] = useState<OrdemDirecao>('asc')
   const [modalCNH, setModalCNH] = useState<ColabCNH | null>(null)
+  const [modalAba, setModalAba] = useState<AbaModal>('info')
   const [modalNova, setModalNova] = useState(false)
+  const [modalNovoTox, setModalNovoTox] = useState(false)
 
   useEffect(() => {
     async function init() {
@@ -644,6 +926,25 @@ async function buscarDados(sitsP: string[] | null) {
         
         if (cnhsData.length < 500) break
         fc += 500
+      }
+
+      // 1b. Buscar TODOS os exames toxicológicos atuais (mesma paginação das CNHs)
+      const toxMap: Record<string, ExameTox> = {}
+      let ft = 0
+
+      while (true) {
+        const { data: toxData, error } = await supabase.from('exames_toxicologicos')
+          .select('*')
+          .eq('is_atual', true)
+          .range(ft, ft + 499)
+
+        if (error) throw error
+        if (!toxData || toxData.length === 0) break
+
+        toxData.forEach((t: ExameTox) => { toxMap[t.matricula_colaborador] = t })
+
+        if (toxData.length < 500) break
+        ft += 500
       }
 
       // 2. Buscar TODOS os colaboradores (com ou sem CNH) usando paginação performática
@@ -694,6 +995,7 @@ async function buscarDados(sitsP: string[] | null) {
         funcao: c.funcoes?.nome || null,
         processo: c.processo || null,
         cnh: cnhMap[c.matricula] || null, // Atribui null se o colaborador não tiver registro de CNH
+        tox: toxMap[c.matricula] || null,
       })))
 
     } catch (err) {
@@ -709,8 +1011,9 @@ const statsFiltrados = useMemo(() => colabs.filter(c => {
   if (busca) { const b = busca.toLowerCase(); if (!c.nome.toLowerCase().includes(b) && !c.matricula.includes(busca)) return false }
   if (filtroCategoria && !c.cnh?.categoria?.split('').includes(filtroCategoria)) return false
   if (filtroExigencia && c.cnh?.exigencia !== filtroExigencia) return false
+  if (filtroExigenciaTox && c.tox?.exigencia !== filtroExigenciaTox) return false
   return true
-}), [colabs, busca, filtroCategoria, filtroExigencia])
+}), [colabs, busca, filtroCategoria, filtroExigencia, filtroExigenciaTox])
 
 const stats = useMemo(() => {
   const r = { no_prazo: 0, proximo: 0, vencido: 0, sem_cnh: 0 }
@@ -739,10 +1042,12 @@ const filtrados = useMemo(() => statsFiltrados.filter(c => {
       case 'gerencia': vA = a.gerencia || ''; vB = b.gerencia || ''; break
       case 'supervisor': vA = a.supervisor || ''; vB = b.supervisor || ''; break
       case 'funcao': vA = a.funcao || ''; vB = b.funcao || ''; break
+      case 'numero_cnh': vA = a.cnh?.numero_cnh ?? ''; vB = b.cnh?.numero_cnh ?? ''; break
       case 'categoria': vA = a.cnh?.categoria || ''; vB = b.cnh?.categoria || ''; break
       case 'exigencia': vA = a.cnh?.exigencia || ''; vB = b.cnh?.exigencia || ''; break
       case 'vencimento': vA = a.cnh?.data_vencimento || '9999'; vB = b.cnh?.data_vencimento || '9999'; break
       case 'dias': vA = calcularDias(a.cnh?.data_vencimento ?? null) ?? 9999; vB = calcularDias(b.cnh?.data_vencimento ?? null) ?? 9999; break
+      case 'exame_tox': vA = a.tox?.data_vencimento ?? '9999'; vB = b.tox?.data_vencimento ?? '9999'; break
     }
     if (vA < vB) return ordDir === 'asc' ? -1 : 1
     if (vA > vB) return ordDir === 'asc' ? 1 : -1
@@ -753,8 +1058,9 @@ const filtrados = useMemo(() => statsFiltrados.filter(c => {
 
   const sitsIniciais = useMemo(() => situacoesDisp.filter(s => !SITUACOES_EXCLUIDAS_PADRAO.includes(s)), [situacoesDisp])
   const sitsAlteradas = JSON.stringify([...filtroSits].sort()) !== JSON.stringify([...sitsIniciais].sort())
-  const temFiltro = !!(busca || filtroBase || filtroCategoria || filtroExigencia || cardAtivo || sitsAlteradas)
-  function limpar() { setBusca(''); setFiltroBase(''); setFiltroCategoria(''); setFiltroExigencia('SIM'); setCardAtivo(null); setFiltroSits(sitsIniciais) }
+  const temFiltro = !!(busca || filtroBase || filtroCategoria || filtroExigencia || filtroExigenciaTox || cardAtivo || sitsAlteradas)
+  function limpar() { setBusca(''); setFiltroBase(''); setFiltroCategoria(''); setFiltroExigencia('SIM'); setFiltroExigenciaTox(''); setCardAtivo(null); setFiltroSits(sitsIniciais) }
+  function abrirModal(c: ColabCNH, aba: AbaModal) { setModalAba(aba); setModalCNH(c) }
 
   const sel: React.CSSProperties = { height: 36, border: '1px solid #e0e0e0', borderRadius: 8, padding: '0 10px', fontSize: 13, backgroundColor: 'white', color: '#555' }
   const tdBase = (ex?: React.CSSProperties): React.CSSProperties => ({ padding: '8px 14px', color: '#666', whiteSpace: 'nowrap', verticalAlign: 'middle', borderBottom: '1px solid #f5f5f5', borderRight: '1px solid #f0f0f0', ...ex })
@@ -774,7 +1080,10 @@ const filtrados = useMemo(() => statsFiltrados.filter(c => {
           <h1 style={{ fontSize: 18, fontWeight: 600, color: '#1a1a1a', margin: 0 }}>CNH</h1>
           <p style={{ fontSize: 12, color: '#888', margin: '3px 0 0', fontWeight: 500 }}>Controle de Carteiras Nacionais de Habilitação</p>
         </div>
-       {podeEditar && <button onClick={() => setModalNova(true)} style={{ height: 36, backgroundColor: COR, color: 'white', border: 'none', borderRadius: 8, padding: '0 18px', fontSize: 13, fontWeight: 500, cursor: 'pointer' }}>+ Nova CNH</button>}
+       {podeEditar && <div style={{ display: 'flex', gap: 8 }}>
+          <button onClick={() => setModalNovoTox(true)} style={{ height: 36, backgroundColor: 'white', color: COR, border: `1px solid ${COR}`, borderRadius: 8, padding: '0 18px', fontSize: 13, fontWeight: 500, cursor: 'pointer' }}>+ Novo Exame Tóx</button>
+          <button onClick={() => setModalNova(true)} style={{ height: 36, backgroundColor: COR, color: 'white', border: 'none', borderRadius: 8, padding: '0 18px', fontSize: 13, fontWeight: 500, cursor: 'pointer' }}>+ Nova CNH</button>
+        </div>}
       </div>
 
       {/* CARDS */}
@@ -817,6 +1126,11 @@ const filtrados = useMemo(() => statsFiltrados.filter(c => {
           <option value="SIM">Exigida</option>
           <option value="N/A">N/A</option>
         </select>
+        <select value={filtroExigenciaTox} onChange={e => setFiltroExigenciaTox(e.target.value)} style={{ ...sel, width: 170 }} title="Exigência do Exame Toxicológico">
+          <option value="">Exame Tóx: toda exigência</option>
+          <option value="SIM">Exame Tóx: exigido</option>
+          <option value="N/A">Exame Tóx: N/A</option>
+        </select>
         <div style={{ flex: 1 }} />
         {temFiltro && <button onClick={limpar} style={{ height: 36, padding: '0 12px', fontSize: 12, border: '1px solid #fca5a5', borderRadius: 8, backgroundColor: '#fef2f2', color: '#dc2626', cursor: 'pointer' }}>✕ Limpar</button>}
         <BotaoExportar onClick={t => { const d = gerarExport(ordenados); t === 'csv' ? exportCSV(d) : exportXLSX(d) }} />
@@ -835,24 +1149,27 @@ const filtrados = useMemo(() => statsFiltrados.filter(c => {
                 <Th label="Gerência" col="gerencia" ord={ordCol} dir={ordDir} onClick={toggleOrd} />
                 <Th label="Coordenador" col="supervisor" ord={ordCol} dir={ordDir} onClick={toggleOrd} />
                 <Th label="Função" col="funcao" ord={ordCol} dir={ordDir} onClick={toggleOrd} />
-                <Th label="Nº CNH" col="categoria" ord={ordCol} dir={ordDir} onClick={toggleOrd} />
+                <Th label="Nº CNH" col="numero_cnh" ord={ordCol} dir={ordDir} onClick={toggleOrd} />
                 <Th label="Categoria" col="categoria" ord={ordCol} dir={ordDir} onClick={toggleOrd} style={{ textAlign: 'center' }} />
                 <Th label="Exigência" col="exigencia" ord={ordCol} dir={ordDir} onClick={toggleOrd} style={{ textAlign: 'center' }} />
                 <Th label="Vencimento" col="vencimento" ord={ordCol} dir={ordDir} onClick={toggleOrd} style={{ textAlign: 'center' }} />
                 <Th label="Dias" col="dias" ord={ordCol} dir={ordDir} onClick={toggleOrd} style={{ textAlign: 'center' }} />
+                <Th label="Exame Tóx" col="exame_tox" ord={ordCol} dir={ordDir} onClick={toggleOrd} style={{ textAlign: 'center' }} />
               </tr>
             </thead>
             <tbody>
               {ordenados.length === 0
-                ? <tr><td colSpan={12} style={{ padding: '40px 20px', textAlign: 'center', color: '#aaa', fontSize: 14 }}>Nenhum registro encontrado.</td></tr>
+                ? <tr><td colSpan={13} style={{ padding: '40px 20px', textAlign: 'center', color: '#aaa', fontSize: 14 }}>Nenhum registro encontrado.</td></tr>
                 : ordenados.map((c, i) => {
                   const bg = i % 2 === 0 ? 'white' : '#fafafa'
                   const status = getStatusCNH(c.cnh)
                   const cores = statusCores(status)
                   const dias = calcularDias(c.cnh?.data_vencimento ?? null)
                   const bgVenc: Record<StatusCNH, string> = { no_prazo: '#f0fdf4', proximo: '#fff7ed', vencido: '#fef2f2', sem_cnh: '#f1f5f9', na: '#f8fafc' }
+                  const statusTox = getStatusTox(c.tox)
+                  const coresTox = statusCores(statusTox)
                   return (
-                    <tr key={c.matricula} style={{ backgroundColor: bg }} onClick={() => setModalCNH(c)} onMouseEnter={e => e.currentTarget.style.backgroundColor = '#fdf8f8'} onMouseLeave={e => e.currentTarget.style.backgroundColor = bg} >
+                    <tr key={c.matricula} style={{ backgroundColor: bg }} onClick={() => abrirModal(c, 'info')} onMouseEnter={e => e.currentTarget.style.backgroundColor = '#fdf8f8'} onMouseLeave={e => e.currentTarget.style.backgroundColor = bg} >
                       <td style={{ ...tdBase(), ...stickyTd(bg, 0), width: COL_MATRICULA, minWidth: COL_MATRICULA, cursor: 'pointer' }}>{c.matricula}</td>
                       <td style={{ ...tdBase(), ...stickyTd(bg, COL_MATRICULA), width: COL_NOME, minWidth: COL_NOME, cursor: 'pointer' }}>
                         <span style={{ fontWeight: 500, color: '#333', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', display: 'block', maxWidth: COL_NOME - 16 }}>{c.nome}</span>
@@ -879,6 +1196,9 @@ const filtrados = useMemo(() => statsFiltrados.filter(c => {
                           ? <span style={{ fontSize: 13, fontWeight: 700, color: cores.text }}>{Math.abs(dias)}<span style={{ fontSize: 10, marginLeft: 2 }}>{dias >= 0 ? 'd' : 'd v.'}</span></span>
                           : <span style={{ color: '#ccc' }}>—</span>}
                       </td>
+                      <td onClick={e => { e.stopPropagation(); abrirModal(c, 'tox') }} style={{ ...tdBase({ textAlign: 'center' }), backgroundColor: bgVenc[statusTox], cursor: 'pointer' }}>
+                        <span style={{ fontSize: 13, fontWeight: 500, color: coresTox.text }}>{formatarData(c.tox?.data_vencimento)}</span>
+                      </td>
                     </tr>
                   )
                 })}
@@ -887,8 +1207,9 @@ const filtrados = useMemo(() => statsFiltrados.filter(c => {
         </div>}
 
       {/* MODAIS */}
-      {modalCNH && <ModalCNH colab={modalCNH} cnh={modalCNH.cnh} onClose={() => setModalCNH(null)} onUpdate={() => { setModalCNH(null); buscarDados(filtroSits) }} nivel={usuario?.nivel || 'visualizador'} />}
+      {modalCNH && <ModalColaborador colab={modalCNH} cnh={modalCNH.cnh} tox={modalCNH.tox} abaInicial={modalAba} onClose={() => setModalCNH(null)} onUpdate={() => { setModalCNH(null); buscarDados(filtroSits) }} nivel={usuario?.nivel || 'visualizador'} />}
       {modalNova && <ModalNovaCNH onClose={() => setModalNova(false)} onSalvo={() => { setModalNova(false); buscarDados(filtroSits) }} />}
+      {modalNovoTox && <ModalNovoExameTox onClose={() => setModalNovoTox(false)} onSalvo={() => { setModalNovoTox(false); buscarDados(filtroSits) }} />}
     </div>
   )
 }
