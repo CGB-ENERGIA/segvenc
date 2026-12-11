@@ -9,7 +9,8 @@ import { useAuth } from '@/lib/auth-context'
 const COR = '#9f183c'
 const POR_PAGINA = 50
 const SITUACOES = ['ATIVO', 'AF.PREVIDÊNCIA', 'AVISO PRÉVIO', 'FÉRIAS', 'LICENÇA MATERNIDADE', 'DEMITIDO']
-const PROCESSOS = ['Administrativo','Almoxarifado','Construção','Corte e Religação','Frota','Inspeção','Ligação Nova','Linha Viva','Manutenção','Plantão','Poda','Qualidade e Equipamentos','Seed Money','Segurança','Tat','Transporte']
+// Reserva: usada só se a tabela `processos` falhar ou vier vazia
+const PROCESSOS_RESERVA = ['Administrativo','Almoxarifado','Construção','Corte e Religação','Frota','Inspeção','Ligação Nova','Linha Viva','Manutenção','Plantão','Poda','Qualidade e Equipamentos','Seed Money','Segurança','Tat','Transporte']
 const ESTADOS_CIVIS = ['Solteiro(a)', 'Casado(a)', 'Divorciado(a)', 'Viúvo(a)', 'União Estável']
 
 const COLUNAS_DEF = [
@@ -171,6 +172,7 @@ export default function ColaboradoresPage() {
   const [funcoes, setFuncoes] = useState<Funcao[]>([])
   const [gerencias, setGerencias] = useState<Gerencia[]>([])
   const [supervisores, setSupervisores] = useState<Supervisor[]>([])
+  const [processos, setProcessos] = useState<string[]>(PROCESSOS_RESERVA)
   const [gsesDaFuncao, setGsesDaFuncao] = useState<{ id: number; setor: string }[]>([])
   const [carregando, setCarregando] = useState(true)
 
@@ -266,13 +268,16 @@ async function buscar(base: string, funcao: string, situacao: string, pag: numbe
 
   useEffect(() => {
     async function init() {
-      const [{ data: b }, { data: f }, { data: g }, { data: s }] = await Promise.all([
+      const [{ data: b }, { data: f }, { data: g }, { data: s }, { data: p, error: erroP }] = await Promise.all([
         supabase.from('bases').select('id, nome').order('nome'),
         supabase.from('funcoes').select('id, nome').order('nome'),
         supabase.from('gerencias').select('id, sigla, nome, gerente_matricula').order('sigla'),
         supabase.from('supervisores').select('id, nome').order('nome'),
+        supabase.from('processos').select('nome').order('nome'),
       ])
       setBases(b || []); setFuncoes(f || [])
+      const nomesProcessos = (p || []).map((x: { nome: string }) => x.nome).filter(Boolean)
+      setProcessos(!erroP && nomesProcessos.length > 0 ? nomesProcessos : PROCESSOS_RESERVA)
       setGerencias((g as unknown as Gerencia[]) || []); setSupervisores((s as unknown as Supervisor[]) || [])
       await Promise.all([buscar('', '', 'ATIVO', 1, ''), buscarStats()])
     }
@@ -1003,7 +1008,7 @@ function toggleOrdem(coluna: OrdemColuna) {
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14, marginBottom: 20 }}>
               <div><label style={labelStyle}>Função</label><select value={form.funcao_id} onChange={e => { setForm({ ...form, funcao_id: e.target.value }); buscarGsesDaFuncao(e.target.value) }} style={inputStyle}><option value="">Selecione...</option>{funcoes.map(f => <option key={f.id} value={f.id}>{f.nome}</option>)}</select></div>
               <div><label style={labelStyle}>Base</label><select value={form.base_id} onChange={e => setForm({ ...form, base_id: e.target.value })} style={inputStyle}><option value="">Selecione...</option>{bases.map(b => <option key={b.id} value={b.id}>{b.nome}</option>)}</select></div>
-              <div><label style={labelStyle}>Processo</label><select value={form.processo} onChange={e => setForm({ ...form, processo: e.target.value })} style={inputStyle}><option value="">Selecione...</option>{PROCESSOS.map(p => <option key={p} value={p}>{p}</option>)}</select></div>
+              <div><label style={labelStyle}>Processo</label><select value={form.processo} onChange={e => setForm({ ...form, processo: e.target.value })} style={inputStyle}><option value="">Selecione...</option>{form.processo && !processos.includes(form.processo) && <option value={form.processo}>{form.processo} (fora da lista)</option>}{processos.map(p => <option key={p} value={p}>{p}</option>)}</select></div>
               <div style={{ position: 'relative' }}>
                 <label style={labelStyle}>GSE</label>
                 <input 
